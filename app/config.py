@@ -30,3 +30,5 @@ class AppConfig:
         )
         self.page_size = _int_env("CACHE_PAGE_SIZE", 4)
         self.max_pages = _int_env("CACHE_MAX_PAGES", 16)
+        # 分支换出文件目录（容器内挂载到持久卷，见 docker-compose.yml）
+        self.swap_dir = os.environ.get("SWAP_DIR", "data/swap").strip() or "data/swap"

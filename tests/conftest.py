@@ -20,8 +20,10 @@ def model_cfg():
 
 
 @pytest.fixture
-def engine(model_cfg):
-    return InferenceEngine(config=model_cfg, page_size=4, max_pages=20)
+def engine(model_cfg, tmp_path):
+    return InferenceEngine(
+        config=model_cfg, page_size=4, max_pages=20,
+        swap_dir=str(tmp_path / "swap"))
 
 
 @pytest.fixture

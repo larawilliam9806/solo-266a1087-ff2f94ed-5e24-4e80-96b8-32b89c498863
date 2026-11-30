@@ -77,11 +77,20 @@ function renderBranches(state) {
     $("#branches").innerHTML = `<p class="tag">暂无分支，请先在上方创建。</p>`;
     return;
   }
-  $("#branches").innerHTML = state.branches.map((b) => `
-    <div class="branch" data-id="${b.branch_id}">
+  $("#branches").innerHTML = state.branches.map((b) => {
+    const swapped = b.status === "swapped";
+    const swapTag = swapped
+      ? `<span class="tag swapped">已换出到文件 · 追加暂停
+          （逻辑页 ${b.swap.page_count}，驻留共享 ${b.swap.resident_pages}，已腾出 ${b.swap.reclaimed_pages} 页）</span>`
+      : `<span class="tag active-tag">驻留内存</span>`;
+    return `
+    <div class="branch ${swapped ? "swapped-branch" : ""}" data-id="${b.branch_id}">
       <div class="branch-head">
         <span class="bid">分支 #${b.branch_id}</span>
-        <span class="tag pages">逻辑页 ${b.logical_pages}（页表 ${b.page_table.join(" → ") || "空"}）</span>
+        ${swapTag}
+        <span class="tag pages">${swapped
+          ? `页表已卸载（换出前 ${b.swap.page_count} 个逻辑页）`
+          : `逻辑页 ${b.logical_pages}（页表 ${b.page_table.join(" → ") || "空"}）`}</span>
         <span class="tag">序列长度 ${b.length}</span>
         <span class="tag">已追加 ${b.append_count} 次</span>
         ${b.last_refused ? `<span class="tag refused">${b.last_refused}</span>` : ""}
@@ -92,9 +101,14 @@ function renderBranches(state) {
           .map((t) => `${t.token_id}(${t.logit.toFixed(3)})`).join("，")}</span>
       </div>
       <div class="append-row">
-        <input type="text" class="append-input" placeholder="追加 token ID，如 4, 5" />
-        <button type="button" class="append-btn">追加续写</button>
+        <input type="text" class="append-input" placeholder="${swapped
+          ? "分支已换出，恢复后才能追加" : "追加 token ID，如 4, 5"}"
+          ${swapped ? "disabled" : ""} />
+        <button type="button" class="append-btn" ${swapped ? "disabled" : ""}>追加续写</button>
         <button type="button" class="ghost verify-btn">校验：与从头推理对比</button>
+        ${swapped
+          ? `<button type="button" class="restore-btn">从文件恢复（共享驻留页，其余读盘补齐）</button>`
+          : `<button type="button" class="ghost swapout-btn">换出到文件，腾出物理页</button>`}
         <button type="button" class="danger close-btn">关闭分支并回收</button>
         <span class="verify-out"></span>
       </div>
@@ -102,16 +116,24 @@ function renderBranches(state) {
         .map((h) => `#${h.seq} 追加 [${h.appended.join(", ")}] → 预测 ${h.next_token_id}`)
         .join("；")}</div>` : ""}
     </div>
-  `).join("");
+  `;
+  }).join("");
 
   document.querySelectorAll(".branch").forEach((card) => {
     const id = Number(card.dataset.id);
-    card.querySelector(".append-btn").addEventListener("click", () => doAppend(id, card));
+    const appendBtn = card.querySelector(".append-btn");
+    if (!appendBtn.disabled) {
+      appendBtn.addEventListener("click", () => doAppend(id, card));
+      card.querySelector(".append-input").addEventListener("keydown", (e) => {
+        if (e.key === "Enter") doAppend(id, card);
+      });
+    }
     card.querySelector(".close-btn").addEventListener("click", () => doClose(id));
     card.querySelector(".verify-btn").addEventListener("click", () => doVerify(id, card));
-    card.querySelector(".append-input").addEventListener("keydown", (e) => {
-      if (e.key === "Enter") doAppend(id, card);
-    });
+    const swapOutBtn = card.querySelector(".swapout-btn");
+    if (swapOutBtn) swapOutBtn.addEventListener("click", () => doSwapOut(id));
+    const restoreBtn = card.querySelector(".restore-btn");
+    if (restoreBtn) restoreBtn.addEventListener("click", () => doSwapIn(id));
   });
 }
 
@@ -160,6 +182,51 @@ async function doAppend(id, card) {
   } catch (err) {
     if (err.status === 409) {
       showToast(`分支 #${id}：${err.message}（本次追加已拒绝，分支进度不变）`, "error");
+    } else {
+      showToast(err.message, "error");
+    }
+    refresh();
+  }
+}
+
+async function doSwapOut(id) {
+  try {
+    const data = await callApi("POST", `/api/branches/${id}/swap-out`);
+    const sw = data.branch.swap;
+    showToast(
+      `分支 #${id} 已换出到文件，腾出 ${sw.reclaimed_pages} 个独占物理页` +
+      `（${sw.resident_pages} 个共享页保持驻留）；恢复前暂停追加`,
+      "success");
+    renderCache(data.state);
+    renderBranches(data.state);
+  } catch (err) {
+    if (err.status === 500) {
+      showToast(`分支 #${id}：${err.message}`, "error");
+      refresh();
+    } else {
+      showToast(err.message, "error");
+    }
+  }
+}
+
+async function doSwapIn(id) {
+  try {
+    const data = await callApi("POST", `/api/branches/${id}/swap-in`);
+    const info = data.branch.swap_in;
+    showToast(
+      `分支 #${id} 已恢复：${info.reused_resident_pages} 页继续共享驻留原帧，` +
+      `${info.restored_from_file_pages} 页从文件补齐，无需重算前缀`,
+      "success");
+    renderCache(data.state);
+    renderBranches(data.state);
+  } catch (err) {
+    if (err.status === 409) {
+      showToast(
+        `分支 #${id} 恢复失败：空闲页不足（需要 ${err.data.required}，仅剩 ${err.data.available}），` +
+        `分支保持换出、页池不变，腾出页后可重试`,
+        "error");
+    } else if (err.status === 500) {
+      showToast(`分支 #${id}：${err.message}`, "error");
     } else {
       showToast(err.message, "error");
     }

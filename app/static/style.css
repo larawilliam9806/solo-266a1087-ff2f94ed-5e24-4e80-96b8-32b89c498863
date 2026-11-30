@@ -57,6 +57,9 @@ button.danger { background: #b03a48; }
 button.danger:hover { background: #cc4b5a; }
 button.ghost { background: #2a3550; }
 button.ghost:hover { background: #38466b; }
+button.swapout-btn, button.restore-btn { background: #2f7d6d; }
+button.swapout-btn:hover, button.restore-btn:hover { background: #3a9a86; }
+button:disabled { background: #2a3550; color: #7c869b; cursor: not-allowed; }
 .toolbar { display: flex; gap: 10px; margin-bottom: 12px; }
 
 #cache-summary { font-size: 13px; margin-bottom: 10px; color: #aab3c5; }
@@ -94,6 +97,10 @@ button.ghost:hover { background: #38466b; }
 }
 .tag.pages { background: #1d3557; color: #9ec1ff; }
 .tag.refused { background: #4a2028; color: #ff9aa6; }
+.tag.swapped { background: #2a4a3f; color: #7ee2b8; }
+.tag.active-tag { background: #243049; color: #aab3c5; }
+.branch.swapped-branch { border-color: #2f7d6d; background: #101a17; opacity: 0.92; }
+.branch.swapped-branch .append-row input:disabled { opacity: 0.55; }
 
 .seq {
   font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;

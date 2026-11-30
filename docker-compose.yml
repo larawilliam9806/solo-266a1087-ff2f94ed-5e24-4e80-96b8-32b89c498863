@@ -16,6 +16,10 @@ services:
       # 分页 KV 缓存：每页槽位数与物理页总数（页数上限）
       CACHE_PAGE_SIZE: "4"
       CACHE_MAX_PAGES: "16"
+      # 分支换出文件目录：换出的分支 KV 落盘位置，挂载到命名卷持久化
+      SWAP_DIR: "/data/swap"
+    volumes:
+      - kv_swap:/data/swap
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/state', timeout=5)"]
@@ -23,3 +27,6 @@ services:
       timeout: 5s
       retries: 5
       start_period: 5s
+
+volumes:
+  kv_swap:

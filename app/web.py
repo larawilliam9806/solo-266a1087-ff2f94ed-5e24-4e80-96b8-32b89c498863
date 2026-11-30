@@ -7,6 +7,7 @@ from flask import Flask, jsonify, render_template, request
 from .config import AppConfig
 from .engine import BranchNotFound, EngineError, InferenceEngine
 from .paged_cache import CacheFullError
+from .swap_store import SwapIOError
 
 
 def create_app(config: AppConfig | None = None,
@@ -14,7 +15,8 @@ def create_app(config: AppConfig | None = None,
     app = Flask(__name__, template_folder="templates", static_folder="static")
     cfg = config or AppConfig()
     app.extensions["inference_engine"] = engine or InferenceEngine(
-        config=cfg.model, page_size=cfg.page_size, max_pages=cfg.max_pages)
+        config=cfg.model, page_size=cfg.page_size, max_pages=cfg.max_pages,
+        swap_dir=cfg.swap_dir)
     engine = app.extensions["inference_engine"]
 
     @app.errorhandler(EngineError)
@@ -29,6 +31,10 @@ def create_app(config: AppConfig | None = None,
             "required": exc.required,
             "available": exc.available,
         }), 409
+
+    @app.errorhandler(SwapIOError)
+    def _swap_io(exc: SwapIOError):
+        return jsonify({"error": "swap_io_error", "message": str(exc)}), 500
 
     @app.errorhandler(BranchNotFound)
     def _not_found(exc):
@@ -58,6 +64,16 @@ def create_app(config: AppConfig | None = None,
     @app.post("/api/branches/<int:branch_id>/verify")
     def verify(branch_id: int):
         return jsonify(engine.verify_branch(branch_id))
+
+    @app.post("/api/branches/<int:branch_id>/swap-out")
+    def swap_out(branch_id: int):
+        view = engine.swap_out_branch(branch_id)
+        return jsonify({"branch": view, "state": engine.snapshot()})
+
+    @app.post("/api/branches/<int:branch_id>/swap-in")
+    def swap_in(branch_id: int):
+        view = engine.swap_in_branch(branch_id)
+        return jsonify({"branch": view, "state": engine.snapshot()})
 
     @app.delete("/api/branches/<int:branch_id>")
     def close_branch(branch_id: int):

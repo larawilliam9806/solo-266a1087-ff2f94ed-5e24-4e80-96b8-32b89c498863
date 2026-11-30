@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import math
 
 import numpy as np
@@ -91,6 +92,58 @@ class PagedKVCache:
         """放弃一张页表：只回收引用计数归零（无人再用）的帧。"""
         for fid in page_table:
             self._release_frame(fid)
+
+    def release_exclusive(self, page_table) -> int:
+        """换出专用：逐帧放弃引用，仅回收该分支原先独占（引用归零）的帧。
+
+        被其他分支共享的帧引用计数减一后仍驻留内存，恢复时可继续共享。
+        返回实际腾回空闲池的帧数。
+        """
+        reclaimed = 0
+        for fid in page_table:
+            if self.refs[fid] == 1:
+                reclaimed += 1
+            self._release_frame(fid)
+        return reclaimed
+
+    def frame_bytes(self, fid: int) -> tuple[bytes, bytes]:
+        """导出帧内已填充槽位的 K/V 原始字节（按层展平，little-endian）。"""
+        f = int(self.fill[fid])
+        k = np.ascontiguousarray(self.k_store[fid, :, :f], dtype="<f4")
+        v = np.ascontiguousarray(self.v_store[fid, :, :f], dtype="<f4")
+        return k.tobytes(), v.tobytes()
+
+    def frame_checksum(self, fid: int) -> str:
+        """计算驻留帧当前内容的 SHA-256，供恢复时确认原帧未被改动。"""
+        k_bytes, v_bytes = self.frame_bytes(fid)
+        h = hashlib.sha256()
+        h.update(k_bytes)
+        h.update(v_bytes)
+        return h.hexdigest()
+
+    def is_frame_resident(self, fid: int) -> bool:
+        """帧是否仍在池中被引用（未被回收复用）。"""
+        return 0 <= fid < self.max_pages and int(self.refs[fid]) > 0
+
+    def import_frame(self, fid: int, fill: int, k_flat: bytes, v_flat: bytes) -> None:
+        """把文件中的一页内容写入已分配的驻留帧。
+
+        k_flat/v_flat 按 (n_layers, fill, n_heads, head_dim) 展平。
+        """
+        if not self.is_frame_resident(fid):
+            raise AssertionError(f"帧 {fid} 未分配，不能导入换出内容")
+        if not (0 < fill <= self.page_size):
+            raise ValueError(f"fill={fill} 超出页大小 {self.page_size}")
+        shape = (self.n_layers, fill, self.n_heads, self.head_dim)
+        k = np.frombuffer(k_flat, dtype="<f4",
+                          count=self.n_layers * fill * self.n_heads * self.head_dim
+                          ).reshape(shape)
+        v = np.frombuffer(v_flat, dtype="<f4",
+                          count=self.n_layers * fill * self.n_heads * self.head_dim
+                          ).reshape(shape)
+        self.k_store[fid, :, :fill] = k
+        self.v_store[fid, :, :fill] = v
+        self.fill[fid] = fill
 
     def allocate_prefill(self, kv_per_layer):
         """为 prefill 产生的 KV 分配帧并拷贝数据。
